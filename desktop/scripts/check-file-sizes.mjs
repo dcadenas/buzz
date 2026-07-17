@@ -518,6 +518,13 @@ const overrides = new Map([
   // runtimeSupportsLlmProviderSelection guard on discovery provider (codex fix);
   // hideProviderIds computation for Databricks v1 gate. Queued to split.
   ["src/features/agents/ui/AgentDefinitionDialog.tsx", 1035],
+  // agent-usage-archive (Rev 3): Phase 2's single invoke_handler registration
+  // line for get_agent_usage_series (826d79221) pre-existed under the prior
+  // 1000-line ceiling; rebasing this branch onto a later main (which grew
+  // lib.rs by 2 lines upstream, unrelated to this feature) tipped the file
+  // to 1001. Not generic debt growth from this PR — one line, pre-existing.
+  // Queued to split with the rest of this list.
+  ["src-tauri/src/lib.rs", 1001],
 ]);
 
 await runFileSizeCheck({

@@ -68,6 +68,7 @@ export type ProfileSummaryViewProps = {
   canEditAgent: boolean;
   canOpenAgentLogs: boolean;
   canViewActivity: boolean;
+  canViewUsage: boolean;
   channelCount: number;
   channelIdToName: Record<string, string>;
   channels: ProfileChannelLink[];
@@ -99,6 +100,7 @@ export type ProfileSummaryViewProps = {
   onOpenChannel: (channelId: string) => void;
   onOpenDiagnostics: () => void;
   onOpenInstructions: () => void;
+  onOpenUsage: () => void;
   onTabChange: (tab: ProfilePanelTab, options?: { replace?: boolean }) => void;
   onOpenDm?: (pubkeys: string[]) => Promise<void> | void;
   presenceStatus: "online" | "away" | "offline" | undefined;
@@ -178,6 +180,7 @@ export function ProfileSummaryView({
   canEditAgent,
   canOpenAgentLogs,
   canViewActivity,
+  canViewUsage,
   channelCount,
   channelIdToName,
   channels,
@@ -209,6 +212,7 @@ export function ProfileSummaryView({
   onOpenChannel,
   onOpenDiagnostics,
   onOpenInstructions,
+  onOpenUsage,
   onTabChange,
   onOpenDm,
   presenceStatus,
@@ -246,10 +250,12 @@ export function ProfileSummaryView({
     diagnosticsFields.some((field) => field.label !== "Status") ||
     canOpenAgentLogs;
   const showActivityIngress = canViewActivity;
+  const showUsageIngress = canViewUsage;
   const showInfoTab =
     agentInfoFields.length > 0 ||
     isArchived ||
     showActivityIngress ||
+    showUsageIngress ||
     !showRuntimeTab;
 
   const diagnosticsErrorField = diagnosticsFields.find(
@@ -390,8 +396,10 @@ export function ProfileSummaryView({
               channelIdToName={channelIdToName}
               isArchived={isArchived}
               onOpenActivity={onOpenActivity}
+              onOpenUsage={onOpenUsage}
               pubkey={pubkey}
               showActivityIngress={showActivityIngress}
+              showUsageIngress={showUsageIngress}
             />
           ) : null}
           {activeTab === "runtime" ? (

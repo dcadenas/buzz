@@ -3,6 +3,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   Activity,
   Archive,
+  BarChart3,
   ChevronRight,
   Info,
   RefreshCw,
@@ -284,8 +285,10 @@ export function ProfileInfoTabContent({
   channelIdToName,
   isArchived,
   onOpenActivity,
+  onOpenUsage,
   pubkey,
   showActivityIngress,
+  showUsageIngress,
 }: {
   activeTurns: ActiveTurnSummary[];
   activityAgent: ProfileActivityAgent | null;
@@ -294,8 +297,10 @@ export function ProfileInfoTabContent({
   channelIdToName: Record<string, string>;
   isArchived: boolean;
   onOpenActivity: (channelId?: string | null) => void;
+  onOpenUsage: () => void;
   pubkey: string | null;
   showActivityIngress: boolean;
+  showUsageIngress: boolean;
 }) {
   const infoFields: ProfileField[] = isArchived
     ? [
@@ -314,7 +319,7 @@ export function ProfileInfoTabContent({
   const showLiveActivityEmbed =
     showActivityIngress && (feedScope.isLive || feedScope.hasFeedContent);
 
-  if (!hasInfoFields && !showActivityIngress) {
+  if (!hasInfoFields && !showActivityIngress && !showUsageIngress) {
     return null;
   }
 
@@ -339,6 +344,15 @@ export function ProfileInfoTabContent({
             trailing="View"
           />
         )
+      ) : null}
+      {showUsageIngress ? (
+        <ProfileIngressRow
+          icon={BarChart3}
+          label="Usage"
+          onClick={onOpenUsage}
+          testId={`user-profile-view-usage-${pubkey}`}
+          trailing="View"
+        />
       ) : null}
       {hasInfoFields ? <ProfileFieldGroup fields={infoFields} /> : null}
     </div>
