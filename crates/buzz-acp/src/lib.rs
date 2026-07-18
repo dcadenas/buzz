@@ -1356,10 +1356,38 @@ async fn tokio_main() -> Result<()> {
         }
     }
 
-    let channel_info_map = relay
+    // Startup channel discovery, with retry on an empty result.
+    //
+    // A rate-limited relay answers the membership query with an *empty* result
+    // (not an error) — e.g. when many agents connect at once and self-throttle
+    // it. Treating that first empty answer as final leaves the agent subscribed
+    // to nothing: it never receives a mention, never even posts the 👀 ack, and
+    // sits idle until manual restart. Retrying a handful of times with a short
+    // delay rides out the transient throttle. A genuinely channel-less agent
+    // just retries a few times then proceeds (harmless).
+    let mut channel_info_map = relay
         .discover_channels()
         .await
         .map_err(|e| anyhow::anyhow!("channel discovery error: {e}"))?;
+    {
+        // ~5s, 10s, 15s, 20s, 25s: outlasts flint's short "retry in Ns" windows.
+        const EMPTY_RETRY_DELAYS_SECS: [u64; 5] = [5, 10, 15, 20, 25];
+        let mut attempt = 0;
+        while channel_info_map.is_empty() && attempt < EMPTY_RETRY_DELAYS_SECS.len() {
+            let delay = EMPTY_RETRY_DELAYS_SECS[attempt];
+            attempt += 1;
+            tracing::warn!(
+                attempt,
+                "startup discovery returned 0 channels (possible relay throttle) — \
+                 retrying in {delay}s"
+            );
+            tokio::time::sleep(Duration::from_secs(delay)).await;
+            match relay.discover_channels().await {
+                Ok(map) => channel_info_map = map,
+                Err(e) => tracing::warn!("startup discovery retry {attempt} failed: {e}"),
+            }
+        }
+    }
 
     tracing::info!("discovered {} channel(s)", channel_info_map.len());
     let channel_ids: Vec<Uuid> = channel_info_map.keys().copied().collect();
