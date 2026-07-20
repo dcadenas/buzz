@@ -200,6 +200,27 @@ impl EventQueue {
         self
     }
 
+    /// Monotonically extend an existing in-flight deadline for `channel_id`.
+    ///
+    /// Called when a successful steer grants a fresh turn budget. The new
+    /// deadline is `max(current, now + max_turn_secs + buffer)` — it never
+    /// moves backward. If the channel is not in-flight (already completed
+    /// via `mark_complete`), this is a no-op: a late ack never resurrects
+    /// a deadline.
+    pub fn extend_in_flight_deadline(&mut self, channel_id: Uuid, max_turn_secs: u64) {
+        if let Some(current) = self.in_flight_deadlines.get_mut(&channel_id) {
+            let extended = Instant::now()
+                + Duration::from_secs(max_turn_secs + IN_FLIGHT_DEADLINE_BUFFER_SECS);
+            if extended > *current {
+                tracing::info!(
+                    %channel_id,
+                    "extending in-flight deadline by {max_turn_secs}s + {IN_FLIGHT_DEADLINE_BUFFER_SECS}s buffer"
+                );
+                *current = extended;
+            }
+        }
+    }
+
     /// Push an event into the queue for its channel.
     ///
     /// In [`DedupMode::Drop`], events for any currently in-flight channel are
@@ -4520,6 +4541,75 @@ mod tests {
         assert!(
             q.in_flight_deadline > Duration::from_secs(max_turn),
             "in_flight_deadline must be strictly greater than max_turn_duration"
+        );
+    }
+
+    #[test]
+    fn extend_in_flight_deadline_advances_existing_entry() {
+        let mut q = EventQueue::new(DedupMode::Queue);
+        let ch = Uuid::new_v4();
+        let old_deadline = Instant::now() + Duration::from_secs(100);
+        q.in_flight_channels.insert(ch);
+        q.in_flight_deadlines.insert(ch, old_deadline);
+
+        q.extend_in_flight_deadline(ch, 7200);
+        let new = *q.in_flight_deadlines.get(&ch).unwrap();
+        assert!(
+            new > old_deadline,
+            "extended deadline must be past the original"
+        );
+    }
+
+    #[test]
+    fn extend_in_flight_deadline_is_monotonic() {
+        let mut q = EventQueue::new(DedupMode::Queue);
+        let ch = Uuid::new_v4();
+        let far_future = Instant::now() + Duration::from_secs(999_999);
+        q.in_flight_channels.insert(ch);
+        q.in_flight_deadlines.insert(ch, far_future);
+
+        q.extend_in_flight_deadline(ch, 7200);
+        let after = *q.in_flight_deadlines.get(&ch).unwrap();
+        assert_eq!(after, far_future, "deadline must never move backward");
+    }
+
+    #[test]
+    fn extend_in_flight_deadline_noop_after_mark_complete() {
+        let mut q = EventQueue::new(DedupMode::Queue);
+        let ch = Uuid::new_v4();
+        q.in_flight_channels.insert(ch);
+        q.in_flight_deadlines
+            .insert(ch, Instant::now() + Duration::from_secs(100));
+        q.in_flight_batch_sizes.insert(ch, 1);
+
+        q.mark_complete(ch);
+        assert!(q.in_flight_deadlines.get(&ch).is_none());
+
+        q.extend_in_flight_deadline(ch, 7200);
+        assert!(
+            q.in_flight_deadlines.get(&ch).is_none(),
+            "extend after mark_complete must not resurrect a deadline"
+        );
+    }
+
+    #[test]
+    fn compact_expired_state_preserves_extended_in_flight_deadline() {
+        let mut q = EventQueue::new(DedupMode::Queue);
+        let ch = Uuid::new_v4();
+        let extended = Instant::now() + Duration::from_secs(9999);
+        q.in_flight_channels.insert(ch);
+        q.in_flight_deadlines.insert(ch, extended);
+
+        q.compact_expired_state();
+
+        assert!(
+            q.in_flight_deadlines.get(&ch).is_some(),
+            "compaction must not touch in-flight deadlines"
+        );
+        assert_eq!(
+            *q.in_flight_deadlines.get(&ch).unwrap(),
+            extended,
+            "compaction must leave extended deadline intact"
         );
     }
 }

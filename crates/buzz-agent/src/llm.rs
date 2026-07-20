@@ -21,6 +21,7 @@ const DATABRICKS_OAUTH_SCOPES: &[&str] = &["all-apis", "offline_access"];
 
 const MAX_LLM_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_LLM_ERROR_BODY_BYTES: usize = 4 * 1024;
+const STALL_NOTICE_THRESHOLD: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Parser for an OpenAI-family JSON response. Per-endpoint pair lives
 /// alongside its `_body` serializer.
@@ -52,7 +53,7 @@ impl Llm {
     pub fn new(cfg: &Config) -> Result<Self, AgentError> {
         let http = Client::builder()
             .connect_timeout(std::time::Duration::from_secs(10))
-            .timeout(cfg.llm_timeout)
+            .read_timeout(cfg.llm_timeout)
             .build()
             .map_err(|e| AgentError::Llm(format!("http: {e}")))?;
         let auth = build_token_source(cfg)?;
@@ -1032,6 +1033,7 @@ where
 {
     let body_bytes =
         serde_json::to_vec(body).map_err(|e| AgentError::Llm(format!("serialize: {e}")))?;
+    let call_start = std::time::Instant::now();
     for attempt in 0..MAX_RETRIES {
         let resp = match apply(
             http.post(url)
@@ -1053,6 +1055,13 @@ where
                     backoff_with_jitter(attempt).await;
                     continue;
                 }
+                let elapsed = call_start.elapsed();
+                if elapsed >= STALL_NOTICE_THRESHOLD {
+                    tracing::warn!(
+                        cumulative_stall = ?elapsed,
+                        "llm: cumulative stall {elapsed:?} across {attempt} retries (transport failure)"
+                    );
+                }
                 return Err(AgentError::Llm(format!("transport: {e}")));
             }
         };
@@ -1065,7 +1074,9 @@ where
         if status == 401 || status == 403 {
             return Err(AgentError::LlmAuth(read_error_body(resp).await));
         }
-        if (status.is_server_error() || status == 429) && attempt + 1 < MAX_RETRIES {
+        if (status.is_server_error() || status == 429 || status.as_u16() == 499)
+            && attempt + 1 < MAX_RETRIES
+        {
             tracing::warn!(
                 attempt = attempt + 1,
                 max_attempts = MAX_RETRIES,
@@ -1112,7 +1123,16 @@ where
         }
         return serde_json::from_slice(&buf).map_err(|e| AgentError::Llm(format!("json: {e}")));
     }
-    Err(AgentError::Llm("exhausted retries".into()))
+    let elapsed = call_start.elapsed();
+    if elapsed >= STALL_NOTICE_THRESHOLD {
+        tracing::warn!(
+            cumulative_stall = ?elapsed,
+            "llm: cumulative stall {elapsed:?} across {MAX_RETRIES} retries (exhausted)"
+        );
+    }
+    Err(AgentError::Llm(format!(
+        "exhausted retries (cumulative {elapsed:?})"
+    )))
 }
 
 /// Build the `TokenSource` for the configured provider.
