@@ -428,6 +428,34 @@ impl BuzzClient {
         }
     }
 
+    /// Sign an event builder verbatim: no NIP-OA auth-tag injection, and none
+    /// of [`sign_event`]'s "callers must not add auth tags" enforcement.
+    ///
+    /// Used only for NIP-IA identity archive/unarchive requests (kind
+    /// 9035/9036), whose optional `auth` tag is a *content-level*
+    /// owner-of-agent attestation about the *target* identity — unrelated to
+    /// this client's own NIP-OA membership delegation (`self.auth_tag`,
+    /// which [`sign_event`] injects into every other event and which
+    /// `submit_event` separately attaches via the `x-auth-tag` HTTP header).
+    /// Routing an identity archive request through `sign_event` would either
+    /// silently drop the caller's owner attestation or double up an
+    /// unrelated tag.
+    pub fn sign_event_unchecked(&self, builder: EventBuilder) -> Result<nostr::Event, CliError> {
+        builder
+            .sign_with_keys(&self.keys)
+            .map_err(|e| CliError::Other(format!("signing failed: {e}")))
+    }
+
+    /// GET a public, unauthenticated relay endpoint (e.g. the NIP-11 `/info`
+    /// document), returning the raw JSON body. No NIP-98 Authorization and no
+    /// `x-auth-tag` header — the endpoint is public relay metadata, not a
+    /// membership-scoped resource.
+    pub async fn get_public(&self, path: &str) -> Result<String, CliError> {
+        let url = format!("{}{path}", self.relay_url);
+        let resp = self.http.get(&url).send().await?;
+        self.handle_response(resp).await
+    }
+
     /// Execute a one-shot query via the HTTP bridge.
     /// `filter` is a Nostr filter object (will be wrapped in an array).
     /// Returns the raw JSON response (array of events).
